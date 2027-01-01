@@ -113,12 +113,27 @@ export interface PromoBitmapCache {
   // Pre-rendered Slot Locked Live popup card body (without confetti)
   popupConfirmLight: HTMLCanvasElement;
 
+  // Pre-rendered Dynamic Island + status bar + home gesture pill overlays
+  statusBarLight: HTMLCanvasElement;
+  statusBarDark: HTMLCanvasElement;
+
   // Pre-measured text metrics (avoids per-frame measureText churn)
   hookStrikeWidth916: number;
   hookStrikeWidth169: number;
   endSysWidth169: number;
   planOneTimeWidth: Record<string, number>;
   planMonthlyWidth: Record<string, number>;
+
+  // Pre-formatted currency strings (avoids per-frame toLocaleString('en-IN') churn)
+  bookingTotalStr: string;
+  upiCollectedBaseStr: string;
+  upiCollectedAddonStr: string;
+  posTotalBaseStr: string;
+  posTotalAddonStr: string;
+  posSubBaseStr: string;
+  posSubAddonStr: string;
+  addonPriceStrs: string[];
+  addonSelectedLabels: string[];
 }
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -819,7 +834,43 @@ export function createPromoCache(
   sCtx.fillText(`${pack.selectedUnitName} · ${pack.slotLabel}`, 22, 140);
   drawStaticDock(sCtx, 'passes', PALETTE_LIGHT);
 
-  // 9. Pre-measure text widths ONCE so hot loop never calls measureText
+  // 9. Pre-rendered Dynamic Island + status bar + home gesture pill (light & dark)
+  const renderStatusBarOverlay = (dark: boolean): HTMLCanvasElement => {
+    const [sb, sbCtx] = makeCanvas(SCREEN_W * spriteScale, SCREEN_H * spriteScale);
+    sbCtx.scale(spriteScale, spriteScale);
+    const ink = dark ? '#F2F4F8' : '#181D27';
+
+    sbCtx.fillStyle = ink;
+    sbCtx.font = `700 9.5px ${SANS}`;
+    sbCtx.textAlign = 'left';
+    sbCtx.textBaseline = 'middle';
+    sbCtx.fillText('9:41', 22, 19);
+
+    drawRoundRect(sbCtx, 102, 8, 82, 22, 11);
+    sbCtx.fillStyle = '#05070B';
+    sbCtx.fill();
+    sbCtx.beginPath();
+    sbCtx.arc(172, 19, 3.8, 0, Math.PI * 2);
+    sbCtx.fillStyle = '#1E293B';
+    sbCtx.fill();
+
+    sbCtx.strokeStyle = ink;
+    sbCtx.lineWidth = 1.1;
+    drawRoundRect(sbCtx, 250, 14.5, 16, 9, 2.5);
+    sbCtx.stroke();
+    sbCtx.fillStyle = ink;
+    drawRoundRect(sbCtx, 252, 16.5, 10, 5, 1.2);
+    sbCtx.fill();
+
+    drawRoundRect(sbCtx, 94, 606, 98, 3.5, 2);
+    sbCtx.fillStyle = dark ? 'rgba(255,255,255,0.34)' : 'rgba(24,29,39,0.22)';
+    sbCtx.fill();
+    return sb;
+  };
+  const statusBarLight = renderStatusBarOverlay(false);
+  const statusBarDark = renderStatusBarOverlay(true);
+
+  // 10. Pre-measure text widths ONCE so hot loop never calls measureText
   pCtx.font = `800 34px ${SANS}`;
   const hookStrikeWidth916 = pCtx.measureText(pack.scene1Hook.strike).width;
   pCtx.font = `800 56px ${SANS}`;
@@ -834,6 +885,17 @@ export function createPromoCache(
     planMonthlyWidth[plan.key] = pCtx.measureText(formatINR(plan.monthlyPrice)).width;
     planOneTimeWidth[plan.key] = pCtx.measureText(formatINR(plan.oneTimePrice)).width;
   }
+
+  // 11. Pre-format currency & addon labels ONCE so hot loop avoids toLocaleString allocations
+  const bookingTotalStr = formatINR(pack.bookingTotal);
+  const upiCollectedBaseStr = formatINR(1860);
+  const upiCollectedAddonStr = formatINR(1860 + chosenAddon.price);
+  const posTotalBaseStr = bookingTotalStr;
+  const posTotalAddonStr = formatINR(posAddonTotal);
+  const posSubBaseStr = `Session ${bookingTotalStr}`;
+  const posSubAddonStr = `Session ${bookingTotalStr} + ${chosenAddon.label} ${formatINR(chosenAddon.price)}`;
+  const addonPriceStrs = pack.addons.map((a) => `+${formatINR(a.price)}`);
+  const addonSelectedLabels = pack.addons.map((a) => `✓ ${a.label}`);
 
   return {
     format,
@@ -870,10 +932,21 @@ export function createPromoCache(
     screenPlansOneTimeDark,
     screenSyncBase,
     popupConfirmLight,
+    statusBarLight,
+    statusBarDark,
     hookStrikeWidth916,
     hookStrikeWidth169,
     endSysWidth169,
     planOneTimeWidth,
     planMonthlyWidth,
+    bookingTotalStr,
+    upiCollectedBaseStr,
+    upiCollectedAddonStr,
+    posTotalBaseStr,
+    posTotalAddonStr,
+    posSubBaseStr,
+    posSubAddonStr,
+    addonPriceStrs,
+    addonSelectedLabels,
   };
 }

@@ -100,9 +100,7 @@ export const FloatingControls: React.FC<FloatingControlsProps> = ({
       <div
         className="rounded-[22px] p-3 text-white flex flex-col gap-2.5"
         style={{
-          background: 'rgba(15, 19, 28, 0.86)',
-          backdropFilter: 'blur(18px)',
-          WebkitBackdropFilter: 'blur(18px)',
+          background: 'rgba(15, 19, 28, 0.94)',
           border: '1px solid rgba(255, 255, 255, 0.12)',
           boxShadow: '0 22px 54px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255,255,255,0.08)',
         }}
@@ -308,7 +306,7 @@ export const FloatingControls: React.FC<FloatingControlsProps> = ({
                   if (controlDomRefs.current) controlDomRefs.current.liveFpsText = el;
                 }}
               >
-                Live: 60 fps
+                Live: 60 fps · 0.0 ms/frame
               </span>
             </span>
 

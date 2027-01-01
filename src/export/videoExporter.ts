@@ -131,40 +131,6 @@ export async function checkFrameLockedSupport(): Promise<boolean> {
   return cfg !== null;
 }
 
-interface SelectedAudioEncoderConfig {
-  webCodec: 'mp4a.40.2' | 'opus';
-  muxerCodec: 'aac' | 'opus';
-  chunkFrames: number;
-  bitrate: number;
-}
-
-async function probeAudioEncoderConfig(): Promise<SelectedAudioEncoderConfig | null> {
-  if (typeof window === 'undefined') return null;
-  const AE = (window as unknown as { AudioEncoder?: typeof AudioEncoder }).AudioEncoder;
-  const AD = (window as unknown as { AudioData?: typeof AudioData }).AudioData;
-  if (!AE || !AD || typeof AE.isConfigSupported !== 'function') return null;
-
-  const candidates: SelectedAudioEncoderConfig[] = [
-    { webCodec: 'mp4a.40.2', muxerCodec: 'aac', chunkFrames: 1024, bitrate: 128_000 },
-    { webCodec: 'opus', muxerCodec: 'opus', chunkFrames: 960, bitrate: 128_000 },
-  ];
-
-  for (const c of candidates) {
-    try {
-      const sup = await AE.isConfigSupported({
-        codec: c.webCodec,
-        sampleRate: 48000,
-        numberOfChannels: 2,
-        bitrate: c.bitrate,
-      });
-      if (sup.supported) return c;
-    } catch {
-      // try next audio codec
-    }
-  }
-  return null;
-}
-
 export interface ExportResult {
   blob: Blob;
   file: File;
@@ -274,7 +240,7 @@ function updateOfflineHud(
   if (refs.progressBar) refs.progressBar.style.width = `${pct.toFixed(1)}%`;
   if (refs.progressPct) refs.progressPct.textContent = `${Math.round(pct)}%`;
   if (refs.progressText) {
-    refs.progressText.textContent = `Rendering frame ${frameIdx + 1} / ${totalFrames} · 60fps CFR...`;
+    refs.progressText.textContent = `Rendering frame ${frameIdx + 1} / ${totalFrames} · 60fps MP4`;
   }
   if (refs.healthText && avgMs > 0) {
     refs.healthText.textContent = `${avgMs.toFixed(1)} ms/frame · H.264 ${codecLabel}`;
@@ -305,7 +271,7 @@ function updateFallbackHud(
     refs.healthWarn.style.display = 'block';
     refs.healthWarn.textContent =
       quality === '1080p'
-        ? 'WebCodecs H.264 L4.2 unavailable — using MediaRecorder fallback (720p Fast recommended).'
+        ? 'WebCodecs H.264 L4.2 unavailable — using MediaRecorder fallback (720p60 recommended).'
         : 'WebCodecs H.264 unavailable on this browser — using real-time MediaRecorder fallback.';
   }
 }
@@ -338,10 +304,11 @@ export function startCanvasVideoExport(opts: StartExportOptions): ExportControll
   };
 
   /**
-   * PRIMARY ENGINE: Offline Frame-Locked 60 FPS MP4 (WebCodecs VideoEncoder + mp4-muxer).
-   * Exact CFR timestamps — zero dropped frames regardless of mobile CPU speed!
+   * PRIMARY ENGINE: Offline Frame-Locked 60 FPS CFR MP4 via Mediabunny.
+   * Uses Output + Mp4OutputFormat({ fastStart: 'in-memory' }) + BufferTarget + CanvasSource + AudioBufferSource.
+   * Awaits every videoSource.add(i / 60, 1 / 60) so Mediabunny handles encoder backpressure automatically.
    */
-  const runOfflineFrameLocked60 = async (
+  const runMediabunnyOffline60 = async (
     canvas: HTMLCanvasElement,
     ctx: CanvasRenderingContext2D,
     dims: ExportDimensions,
@@ -349,8 +316,16 @@ export function startCanvasVideoExport(opts: StartExportOptions): ExportControll
     cache: ReturnType<typeof createPromoCache>,
     videoCfg: SelectedVideoEncoderConfig
   ): Promise<void> => {
-    // Load mp4-muxer (bundled npm package)
-    const { Muxer, ArrayBufferTarget } = await import('mp4-muxer');
+    const {
+      AudioBufferSource,
+      BufferTarget,
+      CanvasSource,
+      Mp4OutputFormat,
+      Output,
+      Quality,
+      getFirstEncodableAudioCodec,
+    } = await import('mediabunny');
+
     if (cancelled) {
       cleanup();
       opts.onCancel();
@@ -361,207 +336,134 @@ export function startCanvasVideoExport(opts: StartExportOptions): ExportControll
 
     const cues = buildExportSfxCues(opts.preset);
     if (opts.domRefs.healthText) {
-      opts.domRefs.healthText.textContent = 'Preparing offline audio & H.264 encoder...';
+      opts.domRefs.healthText.textContent = 'Preparing offline audio & Mediabunny H.264 encoder...';
     }
 
-    // Safe offline audio probing: AAC ('mp4a.40.2') first, then Opus ('opus'), else video-only MP4
-    let audioCfg: SelectedAudioEncoderConfig | null = null;
+    // Probe audio encoding support (AAC first, then Opus); gracefully export video-only if unsupported
+    let audioCodec: 'aac' | 'opus' | null = null;
     let audioBuffer: AudioBuffer | null = null;
+    let audioNote: string | undefined;
+
     if (opts.includeSfx) {
-      audioCfg = await probeAudioEncoderConfig();
-      if (audioCfg) {
-        try {
+      try {
+        const candidate = await getFirstEncodableAudioCodec(['aac', 'opus'], {
+          numberOfChannels: 2,
+          sampleRate: 48000,
+          quality: new Quality({ bitrate: 128_000 }),
+        });
+        if (candidate === 'aac' || candidate === 'opus') {
+          audioCodec = candidate;
           audioBuffer = await promoSfx.renderOfflineAudioBuffer(
             totalMs,
             cues.map((c) => ({ type: c.type, atSec: c.atMs / 1000, durSec: c.durSec })),
             48000
           );
-        } catch {
-          audioBuffer = null;
-          audioCfg = null;
         }
-      }
-    }
-
-    const useAudio = Boolean(audioCfg && audioBuffer);
-    const target = new ArrayBufferTarget();
-    const muxer = new Muxer({
-      target,
-      video: {
-        codec: 'avc',
-        width: dims.width,
-        height: dims.height,
-      },
-      audio:
-        useAudio && audioCfg
-          ? {
-              codec: audioCfg.muxerCodec,
-              numberOfChannels: 2,
-              sampleRate: 48000,
-            }
-          : undefined,
-      fastStart: 'in-memory',
-    });
-
-    let encoderFatalError: string | null = null;
-    const videoEncoder = new VideoEncoder({
-      output: (chunk, meta) => {
-        try {
-          muxer.addVideoChunk(chunk, meta);
-        } catch (err) {
-          encoderFatalError = err instanceof Error ? err.message : 'Muxer rejected video chunk.';
-        }
-      },
-      error: (err) => {
-        encoderFatalError = err.message || 'WebCodecs H.264 video encoder error.';
-      },
-    });
-
-    videoEncoder.configure({
-      codec: videoCfg.codec,
-      width: videoCfg.width,
-      height: videoCfg.height,
-      bitrate: videoCfg.bitrate,
-      framerate: 60,
-      hardwareAcceleration: videoCfg.hardwareAcceleration,
-    });
-
-    // Encode synced offline audio track first (fast ~0.1–0.3s)
-    let audioIncluded = false;
-    let audioNote: string | undefined;
-    if (useAudio && audioCfg && audioBuffer) {
-      try {
-        let audioFailed = false;
-        const audioEncoder = new AudioEncoder({
-          output: (chunk, meta) => {
-            try {
-              muxer.addAudioChunk(chunk, meta);
-            } catch {
-              audioFailed = true;
-            }
-          },
-          error: () => {
-            audioFailed = true;
-          },
-        });
-        audioEncoder.configure({
-          codec: audioCfg.webCodec,
-          sampleRate: 48000,
-          numberOfChannels: 2,
-          bitrate: audioCfg.bitrate,
-        });
-
-        const ch0 = audioBuffer.getChannelData(0);
-        const ch1 = audioBuffer.getChannelData(1);
-        const frameChunk = audioCfg.chunkFrames;
-
-        for (let offset = 0; offset < audioBuffer.length; offset += frameChunk) {
-          if (cancelled || audioFailed) break;
-          const len = Math.min(frameChunk, audioBuffer.length - offset);
-          const planar = new Float32Array(len * 2);
-          planar.set(ch0.subarray(offset, offset + len), 0);
-          planar.set(ch1.subarray(offset, offset + len), len);
-          const ad = new AudioData({
-            format: 'f32-planar',
-            sampleRate: 48000,
-            numberOfFrames: len,
-            numberOfChannels: 2,
-            timestamp: Math.round((offset / 48000) * 1_000_000),
-            data: planar,
-          });
-          audioEncoder.encode(ad);
-          ad.close();
-
-          while (audioEncoder.encodeQueueSize > 8 && !cancelled && !audioFailed) {
-            await sleep(5);
-          }
-        }
-        if (!cancelled && !audioFailed) {
-          await audioEncoder.flush();
-          audioIncluded = true;
-        }
-        try {
-          audioEncoder.close();
-        } catch {}
       } catch {
-        audioIncluded = false;
-      }
-    }
-
-    if (opts.includeSfx && !audioIncluded) {
-      audioNote = '60fps MP4 exported (add background track in CapCut/VN)';
-    }
-
-    // Exact Constant Frame Rate (60 fps) offline rendering loop
-    const fps = 60;
-    const totalFrames = Math.round((totalMs / 1000) * fps);
-    const durationUs = Math.round(1_000_000 / fps);
-    let renderSum = 0;
-
-    for (let i = 0; i < totalFrames; i++) {
-      if (cancelled || encoderFatalError) break;
-
-      const tMs = (i / fps) * 1000;
-      const timestampUs = Math.round((i * 1_000_000) / fps);
-
-      const t0 = performance.now();
-      renderPromoFrameCached(ctx, tMs, cache);
-      renderSum += performance.now() - t0;
-
-      const frame = new VideoFrame(canvas, {
-        timestamp: timestampUs,
-        duration: durationUs,
-      });
-      videoEncoder.encode(frame, { keyFrame: i % 120 === 0 });
-      frame.close(); // IMMEDIATELY close to prevent mobile memory crashes!
-
-      // Backpressure queue guard
-      while (videoEncoder.encodeQueueSize > 6 && !cancelled && !encoderFatalError) {
-        await sleep(10);
-      }
-
-      // Yield every 10 frames so progress bar repaints smoothly & Cancel stays responsive
-      if (i % 10 === 0 || i === totalFrames - 1) {
-        updateOfflineHud(
-          opts.domRefs,
-          i,
-          totalFrames,
-          renderSum / (i + 1),
-          videoCfg.codec
-        );
-        await sleep(0);
+        audioCodec = null;
+        audioBuffer = null;
       }
     }
 
     if (cancelled) {
-      try {
-        videoEncoder.close();
-      } catch {}
       cleanup();
       opts.onCancel();
       return;
     }
 
-    if (encoderFatalError) {
+    const target = new BufferTarget();
+    const output = new Output({
+      format: new Mp4OutputFormat({ fastStart: 'in-memory' }),
+      target,
+    });
+
+    const videoSource = new CanvasSource(canvas, {
+      codec: 'avc',
+      quality: new Quality({ bitrate: dims.bitrate }),
+      keyFrameInterval: 2,
+      fullCodecString: videoCfg.codec,
+      hardwareAcceleration: videoCfg.hardwareAcceleration,
+    });
+    output.addVideoTrack(videoSource, { frameRate: 60 });
+
+    const audioSource =
+      audioCodec && audioBuffer
+        ? new AudioBufferSource({
+            codec: audioCodec,
+            quality: new Quality({ bitrate: 128_000 }),
+          })
+        : null;
+    if (audioSource) {
+      output.addAudioTrack(audioSource);
+    }
+
+    await output.start();
+
+    let audioIncluded = false;
+    if (audioSource && audioBuffer) {
       try {
-        videoEncoder.close();
-      } catch {}
-      throw new Error(encoderFatalError);
+        await audioSource.add(audioBuffer);
+        audioIncluded = true;
+      } catch {
+        audioIncluded = false;
+      } finally {
+        audioSource.close();
+      }
+    }
+
+    if (opts.includeSfx && !audioIncluded) {
+      audioNote = 'Video-only 60fps MP4 exported (this browser cannot encode AAC/Opus audio).';
+    }
+
+    // Exact Constant Frame Rate (60 fps) offline rendering loop
+    const fps = 60;
+    const totalFrames = Math.round((totalMs / 1000) * fps);
+    let renderSum = 0;
+
+    for (let i = 0; i < totalFrames; i++) {
+      if (cancelled) break;
+
+      const tSec = i / fps;
+      const tMs = tSec * 1000;
+
+      const t0 = performance.now();
+      renderPromoFrameCached(ctx, tMs, cache);
+      renderSum += performance.now() - t0;
+
+      // Await every frame so Mediabunny handles encoder backpressure & prevents mobile OOM crashes
+      await videoSource.add(tSec, 1 / fps, i % 120 === 0 ? { keyFrame: true } : undefined);
+
+      // Yield briefly every 8 frames to update progress & keep Cancel responsive
+      if (i % 8 === 0 || i === totalFrames - 1) {
+        updateOfflineHud(opts.domRefs, i, totalFrames, renderSum / (i + 1), videoCfg.codec);
+        await sleep(0);
+      }
+    }
+
+    videoSource.close();
+
+    if (cancelled) {
+      try {
+        await output.cancel();
+      } catch {
+        // ignore cancel cleanup errors
+      }
+      cleanup();
+      opts.onCancel();
+      return;
     }
 
     if (opts.domRefs.progressText) {
       opts.domRefs.progressText.textContent = 'Finalizing 60fps MP4 file...';
     }
-    await videoEncoder.flush();
-    videoEncoder.close();
-    muxer.finalize();
+    await output.finalize();
     cleanup();
 
-    const blob = new Blob([target.buffer], { type: 'video/mp4' });
-    if (blob.size === 0) {
-      throw new Error('Exported MP4 buffer was empty. Try 720p Fast.');
+    if (!target.buffer || target.buffer.byteLength === 0) {
+      throw new Error('Exported MP4 buffer was empty. Try 720p60.');
     }
 
+    const blob = new Blob([target.buffer], { type: 'video/mp4' });
     const filename = `novabook-${opts.packId}-${opts.preset}-60fps.mp4`;
     const file = new File([blob], filename, { type: 'video/mp4' });
     const url = URL.createObjectURL(blob);
@@ -576,7 +478,7 @@ export function startCanvasVideoExport(opts: StartExportOptions): ExportControll
       sizeMB: (blob.size / (1024 * 1024)).toFixed(2),
       durationMs: totalMs,
       avgFrameMs: Number((renderSum / Math.max(1, totalFrames)).toFixed(1)),
-      engineLabel: 'Offline 60fps MP4 (Frame-Locked)',
+      engineLabel: 'Mediabunny Offline 60fps MP4 (Frame-Locked)',
       isFallback: false,
       audioIncluded,
       audioNote,
@@ -586,7 +488,7 @@ export function startCanvasVideoExport(opts: StartExportOptions): ExportControll
 
   /**
    * FALLBACK ENGINE ONLY: Real-Time captureStream(60) + MediaRecorder.
-   * Only triggered if WebCodecs VideoEncoder / H.264 L4.x / mp4-muxer is unavailable.
+   * Only triggered if WebCodecs VideoEncoder / H.264 L4.x / Mediabunny is unavailable.
    */
   const runFallbackMediaRecorder = async (
     canvas: HTMLCanvasElement,
@@ -599,7 +501,8 @@ export function startCanvasVideoExport(opts: StartExportOptions): ExportControll
     if (typeof MediaRecorder === 'undefined') {
       throw new Error('Video export is unsupported on this browser. Please use Android Chrome.');
     }
-    const captureFn = (canvas as HTMLCanvasElement & { captureStream?: (fps?: number) => MediaStream }).captureStream;
+    const captureFn = (canvas as HTMLCanvasElement & { captureStream?: (fps?: number) => MediaStream })
+      .captureStream;
     if (typeof captureFn !== 'function') {
       throw new Error('Neither WebCodecs nor captureStream() is available in this browser.');
     }
@@ -655,7 +558,7 @@ export function startCanvasVideoExport(opts: StartExportOptions): ExportControll
       if (cancelled) return;
       cancelled = true;
       cleanup();
-      opts.onError('Fallback MediaRecorder stopped unexpectedly. Try 720p Fast.');
+      opts.onError('Fallback MediaRecorder stopped unexpectedly. Try 720p60.');
     };
 
     const donePromise = new Promise<void>((resolve) => {
@@ -723,13 +626,14 @@ export function startCanvasVideoExport(opts: StartExportOptions): ExportControll
       return;
     }
 
-    const finalMime = codec.mimeType || recorder.mimeType || (codec.ext === 'mp4' ? 'video/mp4' : 'video/webm');
+    const finalMime =
+      codec.mimeType || recorder.mimeType || (codec.ext === 'mp4' ? 'video/mp4' : 'video/webm');
     const blob = new Blob(chunks, { type: finalMime });
     if (blob.size === 0) {
-      throw new Error('The exported video was empty. Try 720p Fast in Android Chrome.');
+      throw new Error('The exported video was empty. Try 720p60 in Android Chrome.');
     }
 
-    const filename = `novabook-${opts.packId}-${opts.preset}.${codec.ext}`;
+    const filename = `novabook-${opts.packId}-${opts.preset}-60fps.${codec.ext}`;
     const file = new File([blob], filename, { type: finalMime });
     const url = URL.createObjectURL(blob);
 
@@ -779,13 +683,13 @@ export function startCanvasVideoExport(opts: StartExportOptions): ExportControll
         wakeLock = await nav.wakeLock.request('screen');
       }
     } catch {
-      // Safe fallback
+      // Safe fallback when Wake Lock is unavailable
     }
 
-    // Build all offscreen bitmaps ONCE before recording starts!
+    // Build all offscreen bitmaps ONCE before encoding starts
     const cache = createPromoCache(opts.format, opts.preset, opts.packId, dims.width, dims.height);
 
-    // MANDATORY PRIMARY PATH: Offline Frame-Locked 60 FPS MP4 via WebCodecs + mp4-muxer
+    // PRIMARY PATH: Offline Frame-Locked 60 FPS MP4 via Mediabunny
     const hasWebCodecs =
       typeof window !== 'undefined' &&
       typeof (window as unknown as { VideoEncoder?: unknown }).VideoEncoder !== 'undefined';
@@ -794,7 +698,7 @@ export function startCanvasVideoExport(opts: StartExportOptions): ExportControll
       const videoCfg = await probeH264VideoConfig(dims.width, dims.height, dims.bitrate);
       if (videoCfg) {
         try {
-          await runOfflineFrameLocked60(opts.canvas, ctx, dims, totalMs, cache, videoCfg);
+          await runMediabunnyOffline60(opts.canvas, ctx, dims, totalMs, cache, videoCfg);
           return;
         } catch (err) {
           if (cancelled) {
@@ -803,7 +707,7 @@ export function startCanvasVideoExport(opts: StartExportOptions): ExportControll
             return;
           }
           const reason =
-            err instanceof Error ? err.message : 'Offline WebCodecs encoder failed to initialize.';
+            err instanceof Error ? err.message : 'Mediabunny offline encoder failed to initialize.';
           await runFallbackMediaRecorder(opts.canvas, ctx, dims, totalMs, cache, reason);
           return;
         }
@@ -835,7 +739,9 @@ export function startCanvasVideoExport(opts: StartExportOptions): ExportControll
     cancelled = true;
     cleanup();
     opts.onError(
-      err instanceof Error ? err.message : 'Unable to export video on this device. Please try Android Chrome.'
+      err instanceof Error
+        ? err.message
+        : 'Unable to export video on this device. Please try Android Chrome.'
     );
   });
 
@@ -850,7 +756,9 @@ export function startCanvasVideoExport(opts: StartExportOptions): ExportControll
       if (recorder && recorder.state !== 'inactive') {
         try {
           recorder.stop();
-        } catch {}
+        } catch {
+          // ignore stop race
+        }
       }
       cleanup();
       opts.onCancel();
