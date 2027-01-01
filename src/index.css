@@ -1,0 +1,100 @@
+@import "tailwindcss";
+
+:root {
+  --font-sans: "Plus Jakarta Sans", "Avenir Next", "Segoe UI", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
+
+  /* Porcelain Light Studio & Ceramic Soft UI 2.0 Tokens */
+  --nb-bg: #E6ECF2;
+  --nb-surface: #EEF2F6;
+  --nb-surface-hi: #F5F8FB;
+  --nb-ink: #181D27;
+  --nb-ink-soft: #3D4759;
+  --nb-muted: #64748B;
+  --nb-accent: #FF5A1F;
+  --nb-accent-text: #C43E0E;
+  --nb-accent-soft: rgba(255, 90, 31, 0.14);
+  --nb-ice: #0EA5E9;
+  --nb-ice-text: #0369A1;
+  --nb-ok: #10B981;
+  --nb-ok-text: #047857;
+  --nb-err: #DC2626;
+  --nb-warn: #D97706;
+
+  --nb-sh-out: -5px -5px 12px rgba(255, 255, 255, 0.92), 5px 5px 12px rgba(166, 180, 200, 0.48);
+  --nb-sh-out-sm: -3px -3px 8px rgba(255, 255, 255, 0.90), 3px 3px 8px rgba(166, 180, 200, 0.42);
+  --nb-sh-in: inset 3px 3px 7px rgba(166, 180, 200, 0.50), inset -3px -3px 7px rgba(255, 255, 255, 0.94);
+  --nb-sh-in-sm: inset 2px 2px 5px rgba(166, 180, 200, 0.48), inset -2px -2px 5px rgba(255, 255, 255, 0.92);
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html, body, #root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  background: #0f131a;
+  color: #181D27;
+}
+
+.nb-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.nb-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom crisp range slider for timeline scrubbing */
+.studio-scrubber {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+.studio-scrubber::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+}
+.studio-scrubber::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -4.5px;
+  border-radius: 999px;
+  background: #FF5A1F;
+  box-shadow: 0 0 0 2px #ffffff, 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+.studio-scrubber::-moz-range-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+}
+.studio-scrubber::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 2px solid #ffffff;
+  border-radius: 999px;
+  background: #FF5A1F;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+/* Safe scrollbar hiding inside export modal */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

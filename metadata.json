@@ -1,0 +1,8 @@
+{
+  "name": "Remix NovaBook by NovaForge Studios",
+  "description": "Tactile porcelain booking storefronts for Game Arcades, VR Arenas, Sports Courts, and Service Studios powered by Firebase and direct UPI checkout.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
