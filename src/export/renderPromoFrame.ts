@@ -5,7 +5,6 @@ import {
   easeInOutQuart,
   easeOutCubic,
   easeOutQuint,
-  formatINR,
   formatTimeMMSS,
   lerp,
   lerpHex,
@@ -338,16 +337,14 @@ function drawActiveScreenFast(
   } else if (screenId === 'pos') {
     ctx.drawImage(cache.screenPosBase, 0, 0, SCREEN_W, SCREEN_H);
 
-    const chosen = pack.addons[pack.activeAddonIndex];
     const addonApplied = state.addonP > 0.25;
-    const total = pack.bookingTotal + (addonApplied ? chosen.price : 0);
 
     // Dynamic UPI collected KPI
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = PALETTE_LIGHT.ink;
     ctx.font = `800 13.5px ${SANS}`;
-    ctx.fillText(formatINR(1860 + (addonApplied ? chosen.price : 0)), 22, 120);
+    ctx.fillText(addonApplied ? cache.upiCollectedAddonStr : cache.upiCollectedBaseStr, 22, 120);
 
     // Ticking live timer
     ctx.font = `800 22px ${MONO}`;
@@ -369,23 +366,19 @@ function drawActiveScreenFast(
       ctx.textAlign = 'center';
       ctx.fillStyle = isSel ? '#FF5A1F' : PALETTE_LIGHT.inkSoft;
       ctx.font = `700 7px ${SANS}`;
-      ctx.fillText(isSel ? `✓ ${a.label}` : a.label, ax + 39, 232);
+      ctx.fillText(isSel ? cache.addonSelectedLabels[idx] : a.label, ax + 39, 232);
       ctx.font = `800 7.5px ${MONO}`;
-      ctx.fillText(`+${formatINR(a.price)}`, ax + 39, 244);
+      ctx.fillText(cache.addonPriceStrs[idx], ax + 39, 244);
     }
 
     // Dynamic Checkout Total
     ctx.textAlign = 'left';
     ctx.fillStyle = PALETTE_LIGHT.ink;
     ctx.font = `800 22px ${SANS}`;
-    ctx.fillText(formatINR(total), 24, 332);
+    ctx.fillText(addonApplied ? cache.posTotalAddonStr : cache.posTotalBaseStr, 24, 332);
     ctx.fillStyle = PALETTE_LIGHT.muted;
     ctx.font = `500 7.6px ${SANS}`;
-    ctx.fillText(
-      `Session ${formatINR(pack.bookingTotal)}${addonApplied ? ` + ${chosen.label} ${formatINR(chosen.price)}` : ''}`,
-      24,
-      354
-    );
+    ctx.fillText(addonApplied ? cache.posSubAddonStr : cache.posSubBaseStr, 24, 354);
 
     // Base recessed QR (fades slightly as exploded floating QR lifts off)
     ctx.drawImage(
@@ -485,7 +478,7 @@ function drawActiveScreenFast(
     ctx.textAlign = 'right';
     ctx.fillStyle = isCancelled ? PALETTE_LIGHT.err : PALETTE_LIGHT.ink;
     ctx.font = `800 9.5px ${MONO}`;
-    ctx.fillText(isCancelled ? 'VOID' : formatINR(pack.bookingTotal), 254, 384);
+    ctx.fillText(isCancelled ? 'VOID' : cache.bookingTotalStr, 254, 384);
 
     ctx.textAlign = 'left';
     ctx.fillStyle = PALETTE_LIGHT.muted;
@@ -735,11 +728,13 @@ export function renderPromoFrameCached(
   const hy = is916 ? 90 : cy - 58;
   const hAlign: 'center' | 'left' = is916 ? 'center' : 'left';
   const hSize = is916 ? 29 : 46;
-  const inkHead = lerpHex('#181D27', '#F2F4F8', darkMix);
+  // Faster contrast crossover so headline text stays crisp through the golden corona midpoint
+  const inkMix = easeInOutQuart(clamp01((darkMix - 0.22) / 0.32));
+  const inkHead = lerpHex('#181D27', '#F2F4F8', inkMix);
   const strikeP = easeOutCubic(segProgress(elapsedMs, 850, 1450));
 
-  // FIX 1: Hook headline fades completely to alpha = 0 by 2.35s BEFORE the phone enters!
-  if (elapsedMs < 2400) {
+  // FIX 1: Hook headline fades completely to alpha = 0 by 2.14s strictly BEFORE the phone sweeps up at 2.15s!
+  if (elapsedMs < 2140) {
     drawMaskedHeadlineFast(
       ctx,
       hx,
@@ -755,12 +750,12 @@ export function renderPromoFrameCached(
       ],
       is916 ? 34 : 56,
       hAlign,
-      segProgress(elapsedMs, 100, 980),
-      segProgress(elapsedMs, 1950, 2360)
+      segProgress(elapsedMs, 100, 920),
+      segProgress(elapsedMs, 1740, 2120)
     );
     if (is916) {
-      const wipeP = easeOutCubic(segProgress(elapsedMs, 1200, 1700));
-      const fadeOut = 1 - easeOutCubic(segProgress(elapsedMs, 1950, 2320));
+      const wipeP = easeOutCubic(segProgress(elapsedMs, 1140, 1600));
+      const fadeOut = 1 - easeOutCubic(segProgress(elapsedMs, 1740, 2100));
       if (wipeP * fadeOut > 0.01) {
         ctx.globalAlpha = wipeP * fadeOut;
         ctx.fillStyle = '#FF5A1F';
@@ -926,33 +921,16 @@ export function renderPromoFrameCached(
       drawActiveScreenFast(ctx, cache, currentScreen, screenState);
     }
 
-    // Dynamic Island & status bar
-    ctx.fillStyle = darkMix > 0.5 ? '#F2F4F8' : '#181D27';
-    ctx.font = `700 9.5px ${SANS}`;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('9:41', 22, 19);
-
-    drawRoundRect(ctx, 102, 8, 82, 22, 11);
-    ctx.fillStyle = '#05070B';
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(172, 19, 3.8, 0, Math.PI * 2);
-    ctx.fillStyle = '#1E293B';
-    ctx.fill();
-
-    ctx.strokeStyle = darkMix > 0.5 ? '#F2F4F8' : '#181D27';
-    ctx.lineWidth = 1.1;
-    drawRoundRect(ctx, 250, 14.5, 16, 9, 2.5);
-    ctx.stroke();
-    ctx.fillStyle = darkMix > 0.5 ? '#F2F4F8' : '#181D27';
-    drawRoundRect(ctx, 252, 16.5, 10, 5, 1.2);
-    ctx.fill();
-
-    // Home gesture pill
-    drawRoundRect(ctx, 94, 606, 98, 3.5, 2);
-    ctx.fillStyle = darkMix > 0.5 ? 'rgba(255,255,255,0.34)' : 'rgba(24,29,39,0.22)';
-    ctx.fill();
+    // Pre-baked Dynamic Island, status bar & home gesture pill (zero per-frame text/vector churn!)
+    if (darkMix < 0.999) {
+      ctx.globalAlpha = phoneOp * (1 - darkMix);
+      ctx.drawImage(cache.statusBarLight, 0, 0, SCREEN_W, SCREEN_H);
+    }
+    if (darkMix > 0.001) {
+      ctx.globalAlpha = phoneOp * darkMix;
+      ctx.drawImage(cache.statusBarDark, 0, 0, SCREEN_W, SCREEN_H);
+    }
+    ctx.globalAlpha = phoneOp;
 
     ctx.restore(); // end screen clip
 
@@ -1075,18 +1053,20 @@ export function renderPromoFrameCached(
       curY = last.y;
     };
 
+    let isEclipseTap = false;
     if (currentScreen === 'booking' && elapsedMs >= t.bookStart && elapsedMs < t.posStart) {
       driveTap(
         [
-          { at: t.bookStart + 1000, x: 84, y: 215 },
-          { at: t.bookStart + 2250, x: 142, y: 360 },
-          { at: t.bookStart + 3600, x: 232, y: 440 },
+          { at: t.bookStart + 1000, x: 88, y: 205 },
+          { at: t.bookStart + 2250, x: 132, y: 356 },
+          { at: t.bookStart + 3600, x: 233, y: 437 },
         ],
         t.bookStart + 450,
         t.bookStart + 4400
       );
     } else if (currentScreen === 'pos' && elapsedMs >= t.posStart && elapsedMs < t.pushStart) {
-      driveTap([{ at: t.posStart + 2200, x: 155, y: 248 }], t.posStart + 1350, t.posStart + 3100);
+      const addonTapX = 12 + 22 + pack.activeAddonIndex * 82 + 39;
+      driveTap([{ at: t.posStart + 2200, x: addonTapX, y: 248 }], t.posStart + 1350, t.posStart + 3100);
     } else if (t.plansStart > 0 && currentScreen === 'storefront' && elapsedMs >= t.plansStart && elapsedMs < t.syncStart) {
       driveTap(
         [
@@ -1097,10 +1077,11 @@ export function renderPromoFrameCached(
         t.plansStart + 6200
       );
     } else if (t.syncStart > 0 && currentScreen === 'passSync' && elapsedMs >= t.syncStart && elapsedMs < t.eclipseStart) {
-      driveTap([{ at: t.syncStart + 2900, x: 238, y: 144 }], t.syncStart + 1900, t.syncStart + 3750);
+      driveTap([{ at: t.syncStart + 2900, x: 238, y: 143 }], t.syncStart + 1900, t.syncStart + 3750);
     } else if (elapsedMs >= t.eclipseStart && elapsedMs < t.endStart) {
+      isEclipseTap = true;
       driveTap(
-        [{ at: eclipseClickTime, x: 266, y: 63 }], // Locked right over Eclipse toggle pill center/right!
+        [{ at: eclipseClickTime, x: 260, y: 63 }], // Locked dead-center on Frosted Glass Eclipse toggle pill!
         t.eclipseStart + 900,
         eclipseClickTime + 550
       );
@@ -1109,23 +1090,30 @@ export function renderPromoFrameCached(
     if (curVis) {
       if (curRipple > 0 && curRipple < 1) {
         ctx.beginPath();
-        ctx.arc(curX, curY, lerp(11, 44, curRipple), 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(255, 90, 31, ${(1 - curRipple) * 0.7})`;
-        ctx.lineWidth = 2.2;
+        ctx.arc(curX, curY, lerp(11, isEclipseTap ? 38 : 44, curRipple), 0, Math.PI * 2);
+        ctx.strokeStyle = isEclipseTap
+          ? `rgba(245, 210, 140, ${(1 - curRipple) * 0.88})`
+          : `rgba(255, 90, 31, ${(1 - curRipple) * 0.7})`;
+        ctx.lineWidth = isEclipseTap ? 2.4 : 2.2;
         ctx.stroke();
       }
       const rScale = lerp(1, 0.78, curPress);
       ctx.beginPath();
       ctx.arc(curX, curY, 16 * rScale, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.36)';
+      ctx.fillStyle = isEclipseTap ? 'rgba(245, 210, 140, 0.28)' : 'rgba(255, 255, 255, 0.36)';
       ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+      ctx.strokeStyle = isEclipseTap ? 'rgba(245, 210, 140, 0.92)' : 'rgba(255, 255, 255, 0.9)';
       ctx.lineWidth = 1.6;
       ctx.stroke();
 
       ctx.beginPath();
       ctx.arc(curX, curY, 4, 0, Math.PI * 2);
-      ctx.fillStyle = curPress > 0.25 ? '#FF5A1F' : 'rgba(24, 29, 39, 0.75)';
+      ctx.fillStyle =
+        curPress > 0.25
+          ? isEclipseTap
+            ? '#C9924A'
+            : '#FF5A1F'
+          : 'rgba(24, 29, 39, 0.75)';
       ctx.fill();
     }
 
@@ -1161,10 +1149,10 @@ export function renderPromoFrameCached(
 
       ctx.textAlign = 'center';
       ctx.fillStyle = '#F2F4F8';
-      ctx.font = `800 22px ${SANS}`;
+      ctx.font = `800 19.5px ${SANS}`;
       ctx.fillText('Your booking & counter system.', cx, cardY + 94);
       ctx.fillStyle = '#FF5A1F';
-      ctx.fillText('Live in minutes.', cx, cardY + 122);
+      ctx.fillText('Live in minutes.', cx, cardY + 120);
 
       ctx.fillStyle = '#CBD5E1';
       ctx.font = `600 10.5px ${SANS}`;

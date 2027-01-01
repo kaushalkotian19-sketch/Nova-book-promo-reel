@@ -4,7 +4,7 @@ import { PromoBitmapCache, createPromoCache } from '../export/promoCache';
 import { renderPromoFrameCached } from '../export/renderPromoFrame';
 
 export interface CanvasStageHandle {
-  drawFrame: (elapsedMs: number) => void;
+  drawFrame: (elapsedMs: number) => number;
 }
 
 interface CanvasStageProps {
@@ -55,8 +55,10 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle, CanvasStageProps>
         drawFrame: (elapsedMs: number) => {
           const ctx = ctxRef.current;
           const cache = cacheRef.current;
-          if (!ctx || !cache) return;
+          if (!ctx || !cache) return 0;
+          const t0 = performance.now();
           renderPromoFrameCached(ctx, elapsedMs, cache);
+          return performance.now() - t0;
         },
       }),
       []

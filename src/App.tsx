@@ -84,7 +84,7 @@ export default function App() {
 
   // Direct DOM updater for scrubber, time readout, beat label, and live FPS (zero React re-renders!)
   const syncControlDom = useCallback(
-    (ms: number, liveFps?: number) => {
+    (ms: number, liveFps?: number, avgFrameMs?: number) => {
       const refs = controlDomRefs.current;
       if (refs.scrubber) {
         refs.scrubber.value = String(Math.min(ms, totalMs));
@@ -96,7 +96,11 @@ export default function App() {
         refs.beatText.textContent = getActiveBeat(preset, ms).label;
       }
       if (refs.liveFpsText && typeof liveFps === 'number' && Number.isFinite(liveFps)) {
-        refs.liveFpsText.textContent = `Live: ${liveFps} fps`;
+        const msStr =
+          typeof avgFrameMs === 'number' && Number.isFinite(avgFrameMs)
+            ? ` · ${avgFrameMs.toFixed(1)} ms/frame`
+            : '';
+        refs.liveFpsText.textContent = `Live: ${liveFps} fps${msStr}`;
       }
     },
     [preset, totalMs]
@@ -104,7 +108,7 @@ export default function App() {
 
   // Sync control bar labels when preset switches
   useEffect(() => {
-    syncControlDom(elapsedRef.current, 60);
+    syncControlDom(elapsedRef.current, 60, 0);
   }, [preset, totalMs, syncControlDom]);
 
   useEffect(() => {
@@ -200,6 +204,7 @@ export default function App() {
     lastFrameRef.current = performance.now();
     let lastDomSync = performance.now();
     let frameCounter = 0;
+    let drawMsSum = 0;
     let fpsWindowStart = performance.now();
 
     const tick = (now: number) => {
@@ -211,7 +216,8 @@ export default function App() {
       elapsedRef.current = nextMs;
 
       // Render straight onto the 540x960 / 960x540 pure-JS <canvas>
-      stageRef.current?.drawFrame(nextMs);
+      const drawMs = stageRef.current?.drawFrame(nextMs) ?? 0;
+      drawMsSum += drawMs;
       frameCounter++;
 
       // Fire one-shot Web Audio SFX cues crossed during this frame
@@ -227,10 +233,12 @@ export default function App() {
       if (now - lastDomSync >= 200 || nextMs >= totalMs) {
         const elapsedWinSec = Math.max(0.05, (now - fpsWindowStart) / 1000);
         const measuredFps = Math.min(120, Math.round(frameCounter / elapsedWinSec));
-        syncControlDom(nextMs, measuredFps);
+        const avgDrawMs = frameCounter > 0 ? drawMsSum / frameCounter : 0;
+        syncControlDom(nextMs, measuredFps, avgDrawMs);
         lastDomSync = now;
         if (now - fpsWindowStart >= 600) {
           frameCounter = 0;
+          drawMsSum = 0;
           fpsWindowStart = now;
         }
       }

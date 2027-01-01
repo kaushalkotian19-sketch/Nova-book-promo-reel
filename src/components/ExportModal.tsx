@@ -90,9 +90,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     <div
       className="fixed inset-0 z-[80] flex items-center justify-center p-4"
       style={{
-        backgroundColor: 'rgba(7, 10, 16, 0.88)',
-        backdropFilter: 'blur(14px)',
-        WebkitBackdropFilter: 'blur(14px)',
+        backgroundColor: 'rgba(7, 10, 16, 0.92)',
       }}
       role="dialog"
       aria-modal="true"
@@ -191,7 +189,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 >
                   {isFallbackActive
                     ? `Fallback Real-Time 0.0s / ${formatScrubTime(totalMs)}...`
-                    : `Rendering frame 0 / ${totalFrames} · 60fps CFR...`}
+                    : `Rendering frame 0 / ${totalFrames} · 60fps MP4`}
                 </span>
                 <span
                   ref={(el) => {
@@ -226,7 +224,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     if (domRefs.current) domRefs.current.healthText = el;
                   }}
                 >
-                  Initializing 60fps H.264 encoder...
+                  Initializing Mediabunny 60fps MP4 encoder...
                 </span>
               </div>
 
@@ -345,7 +343,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 }}
               >
                 <Download size={16} />
-                <span>Save to Phone</span>
+                <span>{result.ext === 'mp4' ? 'Save MP4 to Phone' : 'Save Video to Phone'}</span>
               </a>
 
               {canShareFile && (
